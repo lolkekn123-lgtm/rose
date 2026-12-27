@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>для тебя:</title>
+  <title>для Кати:</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -28,7 +28,6 @@
       touch-action: none;
     }
 
-    /* Кинематографичная виньетка */
     .vignette {
       position: fixed;
       inset: 0;
@@ -37,7 +36,6 @@
       background: radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 0) 42%, rgba(4, 0, 2, 0.72) 100%);
     }
 
-    /* Заголовок с плавным выездом из центра наверх */
     #title {
       position: fixed;
       top: max(24px, env(safe-area-inset-top, 24px));
@@ -56,6 +54,23 @@
       will-change: transform, opacity;
     }
 
+    #subtitle {
+      position: fixed;
+      top: calc(max(24px, env(safe-area-inset-top, 24px)) + clamp(28px, 6.8vw, 36px));
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: clamp(12px, 3.4vw, 15px);
+      letter-spacing: 0.12em;
+      color: rgba(255, 175, 202, 0.86);
+      text-shadow: 0 0 16px rgba(255, 105, 155, 0.45);
+      pointer-events: none;
+      z-index: 3;
+      opacity: 0;
+      transition: opacity 0.8s ease;
+      padding: 0 18px;
+    }
+
     #title .cursor {
       display: inline-block;
       width: 2px;
@@ -71,14 +86,41 @@
       50% { opacity: 0; }
     }
 
-    /* Окно консоли bloom.py */
+    .audio-btn {
+      position: fixed;
+      left: max(16px, env(safe-area-inset-left, 16px));
+      bottom: max(18px, env(safe-area-inset-bottom, 18px));
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 13px;
+      border-radius: 999px;
+      background: rgba(18, 11, 18, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 145, 180, 0.22);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+      color: rgba(247, 224, 232, 0.86);
+      font-family: inherit;
+      font-size: 12px;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      z-index: 6;
+      transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+    .audio-btn:active { transform: scale(0.95); }
+    .audio-btn.playing {
+      border-color: rgba(255, 155, 190, 0.52);
+      background: rgba(45, 14, 30, 0.82);
+    }
+
     .code-window {
       position: fixed;
       left: 50%;
-      bottom: max(16px, env(safe-area-inset-bottom, 16px));
+      bottom: max(62px, calc(env(safe-area-inset-bottom, 16px) + 46px));
       transform: translateX(-50%) translateY(0) scale(1);
       width: min(92vw, 430px);
-      background: rgba(14, 10, 16, 0.76);
+      background: rgba(14, 10, 16, 0.78);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
       border: 1px solid rgba(255, 255, 255, 0.09);
@@ -134,7 +176,7 @@
     .close-btn:active { color: #ff8fb1; }
 
     .code-body {
-      height: 156px;
+      height: 152px;
       overflow: hidden;
       padding: 8px 0;
       font-size: 11px;
@@ -166,7 +208,6 @@
     .str { color: #f1fa8c; }
     .tx { color: #d8ccd2; }
 
-    /* Кнопка возврата консоли */
     .console-toggle {
       position: fixed;
       right: max(16px, env(safe-area-inset-right, 16px));
@@ -217,6 +258,12 @@
   <canvas id="scene"></canvas>
   <div class="vignette"></div>
   <div id="title"></div>
+  <div id="subtitle">я тебя люблю</div>
+
+  <button class="audio-btn" id="audioBtn" aria-label="Включить музыку">
+    <span id="audioIcon">♪</span>
+    <span id="audioLabel">музыка</span>
+  </button>
 
   <div class="code-window hidden" id="codeWin">
     <div class="code-header">
@@ -237,7 +284,6 @@
   </button>
 
   <script>
-    // --- Telegram Mini App ---
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) {
       tg.ready();
@@ -272,16 +318,113 @@
     const rawStartParam = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param)
       || params.get('tgWebAppStartParam');
     const tgParam = decodeStartParam(rawStartParam);
-    const TITLE_TEXT = (tgParam || urlText || 'для тебя:').slice(0, 40);
-    const WORD = 'длятебя*♡';
+    const TITLE_TEXT = (tgParam || urlText || 'для Кати:').slice(0, 40);
+    const LOVE_TEXT = 'я тебя люблю';
 
-    // --- Консоль bloom.py ---
+    const ROSE_WORD = 'длятебя*+';
+    const NAME_WORD = 'Катя';
+
+    let audioCtx = null;
+    let musicTimer = null;
+    let musicPlaying = false;
+    let stepIndex = 0;
+
+    const NOTES = [
+      261.63, 329.63, 392.00, 493.88,
+      220.00, 261.63, 329.63, 392.00,
+      174.61, 220.00, 261.63, 349.23,
+      196.00, 246.94, 293.66, 392.00
+    ];
+
+    function playSoftNote(freq, duration = 2.1, gainVal = 0.032) {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+
+      osc1.type = 'sine';
+      osc2.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, now);
+      osc2.frequency.setValueAtTime(freq * 2, now);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(980, now);
+      filter.frequency.exponentialRampToValueAtTime(320, now + duration);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainVal, now + 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      const subGain = audioCtx.createGain();
+      subGain.gain.setValueAtTime(0.22, now);
+
+      osc1.connect(filter);
+      osc2.connect(subGain);
+      subGain.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + duration + 0.05);
+      osc2.stop(now + duration + 0.05);
+    }
+
+    function startMusic() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      if (musicTimer) clearInterval(musicTimer);
+
+      musicPlaying = true;
+      document.getElementById('audioBtn').classList.add('playing');
+      document.getElementById('audioIcon').textContent = '♫';
+      document.getElementById('audioLabel').textContent = 'звук вкл';
+
+      playSoftNote(NOTES[stepIndex % NOTES.length], 2.4, 0.03);
+      stepIndex++;
+
+      musicTimer = setInterval(() => {
+        if (!musicPlaying) return;
+        const freq = NOTES[stepIndex % NOTES.length];
+        playSoftNote(freq, 2.3, stepIndex % 4 === 0 ? 0.036 : 0.025);
+        stepIndex++;
+      }, 620);
+    }
+
+    function stopMusic() {
+      musicPlaying = false;
+      if (musicTimer) {
+        clearInterval(musicTimer);
+        musicTimer = null;
+      }
+      document.getElementById('audioBtn').classList.remove('playing');
+      document.getElementById('audioIcon').textContent = '♪';
+      document.getElementById('audioLabel').textContent = 'музыка';
+    }
+
+    document.getElementById('audioBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      softHaptic();
+      if (musicPlaying) stopMusic();
+      else startMusic();
+    });
+
+    function tryAutoMusicOnce() {
+      if (!musicPlaying) startMusic();
+      window.removeEventListener('pointerdown', tryAutoMusicOnce);
+    }
+    window.addEventListener('pointerdown', tryAutoMusicOnce, { passive: true });
+
     const CODE_LINES = [
       ['kw', 'import ', 'tx', 'math'],
       ['tx', ''],
+      ['tx', 'TARGET = ', 'str', '"Катя"'],
+      ['tx', 'NOTE = ', 'str', `"${LOVE_TEXT}"`],
       ['tx', 'LAYERS = [(', 'num', '4', 'tx', ',', 'num', '0.34', 'tx', '), (', 'num', '5', 'tx', ',', 'num', '0.52', 'tx', '), (', 'num', '6', 'tx', ',', 'num', '0.72', 'tx', '), ...]'],
-      ['tx', 'WORD = ', 'str', `"${TITLE_TEXT}"`],
-      ['tx', ''],
       ['kw', 'def ', 'fn', 'petal', 'tx', '(layer, i, u, v, bloom, t):'],
       ['tx', '    k, length = LAYERS[layer]'],
       ['tx', '    phi = ', 'num', '2', 'tx', ' * math.pi * i / k + layer * ', 'num', '0.68'],
@@ -308,7 +451,7 @@
       ['tx', '                x, y, depth = project(p, yaw, pitch, roll)'],
       ['kw', '                if ', 'tx', 'depth < zbuf[y][x]:'],
       ['tx', '                    zbuf[y][x] = depth'],
-      ['tx', '                    ch = WORD[(x + y * ', 'num', '3', 'tx', ') % len(WORD)]'],
+      ['tx', '                    ch = pick_glyph(x, y, TARGET)'],
       ['tx', '                    screen.put(x, y, ch, velvet_pink(u, v))'],
       ['tx', '    screen.bloom_glow(radius=', 'num', '6', 'tx', ', strength=', 'num', '0.62', 'tx', ')'],
       ['tx', ''],
@@ -384,7 +527,6 @@
       setConsoleVisible(true, true);
     });
 
-    // --- Canvas и буферы ---
     const canvas = document.getElementById('scene');
     const ctx = canvas.getContext('2d');
     const offscreen = document.createElement('canvas');
@@ -405,7 +547,7 @@
       canvas.height = Math.floor(H * DPR);
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-      const roseSize = Math.min(W * 0.90, H * 0.56);
+      const roseSize = Math.min(W * 0.90, H * 0.54);
       CELL = Math.max(5.5, Math.min(7.6, roseSize / 58));
       COLS = Math.ceil(roseSize / CELL) + 6;
       ROWS = COLS;
@@ -418,7 +560,6 @@
     window.addEventListener('resize', resize);
     resize();
 
-    // --- Плавное интерактивное вращение с инерцией + искры от касания ---
     let dragYaw = 0, dragPitch = 0;
     let velYaw = 0, velPitch = 0;
     let isDragging = false;
@@ -427,7 +568,7 @@
     const tapSparks = [];
 
     function spawnTapSparks(x, y) {
-      const syms = ['*', '·', '♡', '+'];
+      const syms = ['*', '·', '+', '♡'];
       for (let i = 0; i < 12; i++) {
         const ang = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.4;
         const spd = 28 + Math.random() * 68;
@@ -474,7 +615,6 @@
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('pointercancel', () => { isDragging = false; });
 
-    // --- Атмосферные боке и искры на фоне ---
     const bokeh = Array.from({ length: 24 }, (_, i) => ({
       x: Math.random(),
       y: Math.random(),
@@ -486,7 +626,6 @@
       warm: i % 5 === 0
     }));
 
-    // --- Палитра (предвычислена для стабильных 60 FPS на iPhone) ---
     const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
     const easeOutCubic = x => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
     const easeInOutCubic = x => {
@@ -518,7 +657,6 @@
       PINK_LUT[i] = `rgb(${r | 0},${g | 0},${b | 0})`;
     }
 
-    // --- Геометрия лепестков ---
     const LAYERS = [
       { k: 4, len: 0.34, z0:  0.28, r0: 0.04, minT: 0.06, maxT: 0.37, flare: 0.05, wm: 0.78 },
       { k: 5, len: 0.52, z0:  0.19, r0: 0.10, minT: 0.11, maxT: 0.59, flare: 0.09, wm: 0.72 },
@@ -528,7 +666,6 @@
     ];
 
     const U_STEPS = 22, V_STEPS = 18;
-    // Предвычисление профиля u и v (убирает Math.pow/Math.sqrt из внутреннего цикла)
     const uTable = [];
     for (let iu = 0; iu <= U_STEPS; iu++) {
       const u = iu / U_STEPS;
@@ -563,15 +700,19 @@
     let colBuf = new Array(COLS * ROWS);
     let chBuf = new Array(COLS * ROWS);
 
-    // --- Отрисовка вступительной золотой искры ---
+    function pickGlyph(gx, gy, li) {
+      if (li >= 2 && ((gx * 7 + gy * 13 + li * 3) % 19 === 0)) {
+        const idx = (Math.floor(gx / 2) + gy) % NAME_WORD.length;
+        return NAME_WORD[idx];
+      }
+      return ROSE_WORD[(gx + gy * 3) % ROSE_WORD.length];
+    }
+
     function drawIntroSpark(t, cx, cy) {
       if (t < 0.75 || t > 3.2) return;
-      let intensity;
-      if (t < 1.65) {
-        intensity = easeOutCubic((t - 0.75) / 0.9);
-      } else {
-        intensity = 1 - easeInOutCubic((t - 1.65) / 1.55);
-      }
+      const intensity = t < 1.65
+        ? easeOutCubic((t - 0.75) / 0.9)
+        : 1 - easeInOutCubic((t - 1.65) / 1.55);
       if (intensity <= 0.01) return;
 
       const pulse = 1 + Math.sin(t * 7.5) * 0.08;
@@ -579,8 +720,6 @@
 
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-
-      // Мягкое тёплое гало
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius * 2.2);
       g.addColorStop(0, `rgba(255, 224, 145, ${0.78 * intensity})`);
       g.addColorStop(0.28, `rgba(255, 110, 155, ${0.42 * intensity})`);
@@ -590,7 +729,6 @@
       ctx.arc(cx, cy, radius * 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Тонкие кинематографичные лучи звезды
       ctx.strokeStyle = `rgba(255, 236, 185, ${0.65 * intensity})`;
       ctx.lineWidth = 1.4;
       const rayLen = radius * 1.15;
@@ -600,11 +738,9 @@
       ctx.moveTo(cx, cy - rayLen * 0.85);
       ctx.lineTo(cx, cy + rayLen * 0.85);
       ctx.stroke();
-
       ctx.restore();
     }
 
-    // --- Отрисовка 3D-розы с плавным органическим движением ---
     let lastOriginX = 0, lastOriginY = 0;
 
     function renderRose(t, cx, cy, totalTime) {
@@ -617,13 +753,11 @@
       zbuf.fill(1e9);
       colBuf.fill(null);
 
-      // Плавное кинематографичное раскрытие из золотой искры
       const bloomRaw = (t - 1.45) / 5.0;
       const bloom = easeOutQuart(bloomRaw);
       const fadeIn = easeInOutCubic((t - 1.25) / 1.35);
       if (fadeIn <= 0.005) return;
 
-      // Мягкое органическое движение в 3 осях + плавное парение
       const breatheScale = 1 + Math.sin(totalTime * 1.15) * 0.018;
       const yaw = totalTime * 0.34 + Math.sin(totalTime * 0.31) * 0.24 + dragYaw;
       const pitch = 0.33 + Math.sin(totalTime * 0.52) * 0.14 + dragPitch;
@@ -636,7 +770,6 @@
       const scale = COLS * 0.295 * (0.22 + 0.78 * easeOutCubic(bloomRaw * 1.25)) * breatheScale;
       const halfC = COLS * 0.5, halfR = ROWS * 0.5;
 
-      // Положение розы с плавным вертикальным покачиванием
       const floatY = Math.sin(totalTime * 0.82) * 6.5;
       const floatX = Math.cos(totalTime * 0.54) * 3.0;
       lastOriginX = cx - (COLS * CELL) * 0.5 + floatX;
@@ -644,7 +777,6 @@
 
       for (let li = 0; li < LAYERS.length; li++) {
         const L = LAYERS[li];
-        // Послойное раскрытие: внутренние раньше, внешние плавно следом
         const lb = easeOutCubic((bloom * 1.26) - li * 0.065);
         if (lb <= 0.01) continue;
 
@@ -681,13 +813,10 @@
               const wx = rad * cphi - tan * sphi;
               const wy = rad * sphi + tan * cphi;
 
-              // Yaw
               const rx = wx * cosY - wy * sinY;
               const ry = wx * sinY + wy * cosY;
-              // Pitch
               const py1 = ry * cosP - zz * sinP;
               const cz = ry * sinP + zz * cosP;
-              // Roll (мягкое покачивание влево-вправо)
               const fx = rx * cosR - py1 * sinR;
               const fy = rx * sinR + py1 * cosR;
 
@@ -703,14 +832,13 @@
                 const dirLight = Math.max(0, (-fx * 0.35 - fy * 0.45) * 0.40 + 0.58);
                 const sh = clamp((ao * (0.10 + 0.52 * dirLight) + topRim + vt.sideRim * u) * fadeIn, 0, 1);
                 colBuf[idx] = PINK_LUT[(sh * 255) | 0];
-                chBuf[idx] = WORD[(gx + gy * 3) % WORD.length];
+                chBuf[idx] = pickGlyph(gx, gy, li);
               }
             }
           }
         }
       }
 
-      // Золотая сердцевина
       for (let s = 0; s < 36; s++) {
         const ang = s * 2.39996 + totalTime * 0.15;
         const rr = Math.sqrt(s / 36) * 0.095 * (0.3 + 0.7 * bloom);
@@ -753,7 +881,6 @@
         }
       }
 
-      // Кинематографичное мягкое свечение
       glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
       glowCtx.drawImage(offscreen, 0, 0, glowCanvas.width, glowCanvas.height);
 
@@ -769,7 +896,6 @@
       ctx.restore();
     }
 
-    // --- Кинематографичный волновой распад от краёв к центру ---
     let particles = [];
     let dissolved = false;
 
@@ -784,11 +910,9 @@
           const px = lastOriginX + (gx + 0.5) * CELL;
           const py = lastOriginY + (gy + 0.5) * CELL;
           const distNorm = Math.min(1, Math.hypot(px - cx, py - cy) / maxR);
-          // Внешние лепестки улетают чуть раньше центра
           const delay = (1 - distNorm) * 0.85 + Math.random() * 0.25;
           particles.push({
-            x: px,
-            y: py,
+            x: px, y: py,
             vx: 6 + Math.random() * 22,
             vy: -8 + (Math.random() - 0.5) * 20,
             phase: Math.random() * Math.PI * 2,
@@ -825,7 +949,6 @@
       ctx.globalAlpha = 1;
     }
 
-    // --- Подсветка строк в консоли ---
     let lastActiveLine = -1;
     function syncCodeWindow(t) {
       let lineIdx;
@@ -847,8 +970,8 @@
       codeBody.scrollTop += (targetScroll - codeBody.scrollTop) * 0.12;
     }
 
-    // --- Кинематографичный заголовок (печать в центре -> плавный выезд наверх) ---
     const titleEl = document.getElementById('title');
+    const subEl = document.getElementById('subtitle');
     let lastTitleMarkup = '';
 
     function syncTitle(t, isFirstCycle) {
@@ -882,9 +1005,11 @@
       }
       titleEl.style.opacity = opacity.toFixed(3);
       titleEl.style.transform = `translateY(${shiftY.toFixed(1)}px)`;
+
+      const subVisible = (t >= 3.2 && t <= 16.6) ? 1 : 0;
+      subEl.style.opacity = String(subVisible);
     }
 
-    // --- Главный цикл (18 секунд) ---
     const CYCLE = 18.0;
     const startTime = performance.now();
     let prevTime = startTime;
@@ -897,7 +1022,6 @@
       const isFirstCycle = totalTime < CYCLE;
       const t = totalTime % CYCLE;
 
-      // Плавное появление консоли после начала раскрытия розы (если пользователь сам её не закрывал)
       if (!consoleIntroShown && totalTime > 2.6) {
         consoleIntroShown = true;
         if (!userTouchedConsole) setConsoleVisible(true, false);
@@ -908,7 +1032,6 @@
         softHaptic();
       }
 
-      // Инерция и мягкий возврат ручного вращения
       if (!isDragging) {
         dragYaw += velYaw;
         dragPitch = clamp(dragPitch + velPitch, -0.55, 0.55);
@@ -917,13 +1040,11 @@
         dragPitch *= Math.pow(0.55, dt);
       }
 
-      // Плавное центрирование розы в зависимости от того, открыта ли консоль
-      const targetRatio = consoleOpen ? 0.40 : 0.49;
+      const targetRatio = consoleOpen ? 0.42 : 0.50;
       currentCenterRatio += (targetRatio - currentCenterRatio) * Math.min(1, dt * 4.5);
       const cx = W * 0.5;
       roseCenterY = H * currentCenterRatio;
 
-      // Живой глубокий фон с пульсирующим свечением в центре
       const bgPulse = 0.85 + Math.sin(totalTime * 0.9) * 0.15;
       const bgGrad = ctx.createRadialGradient(cx, roseCenterY, 0, cx, roseCenterY, Math.max(W, H) * 0.65);
       bgGrad.addColorStop(0, `rgba(54, 10, 26, ${(0.82 * bgPulse).toFixed(3)})`);
@@ -932,7 +1053,6 @@
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, W, H);
 
-      // Фоновые частицы и мягкое боке
       for (const b of bokeh) {
         b.x = (b.x + b.vx * dt + 1) % 1;
         b.y = (b.y + b.vy * dt + 1) % 1;
@@ -949,7 +1069,6 @@
         ctx.fill();
       }
 
-      // Вступительная искра + роза / распад
       drawIntroSpark(t, cx, roseCenterY);
 
       if (t < 13.2) {
@@ -963,7 +1082,6 @@
         updateAndDrawParticles(t, dt);
       }
 
-      // Искры от нажатия по экрану
       if (tapSparks.length > 0) {
         ctx.font = '600 13px ui-monospace, Menlo, Consolas, monospace';
         ctx.textAlign = 'center';
