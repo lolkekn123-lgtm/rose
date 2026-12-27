@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>для тебя:</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 40%, #2a0714 0%, #140309 45%, #070104 100%);
+      color: #f3dce3;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #title {
+      position: fixed;
+      top: max(22px, env(safe-area-inset-top, 22px));
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: clamp(18px, 4.8vw, 24px);
+      font-weight: 400;
+      letter-spacing: 0.04em;
+      color: rgba(247, 226, 233, 0.92);
+      text-shadow: 0 0 18px rgba(255, 85, 130, 0.35);
+      pointer-events: none;
+      z-index: 3;
+      min-height: 1.4em;
+      padding: 0 16px;
+    }
+
+    .code-window {
+      position: fixed;
+      left: 50%;
+      bottom: max(16px, env(safe-area-inset-bottom, 16px));
+      transform: translateX(-50%);
+      width: min(92vw, 430px);
+      background: rgba(14, 11, 16, 0.80);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 14px;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+      z-index: 4;
+      overflow: hidden;
+      transition: opacity 0.3s ease, transform 0.3s ease;
+    }
+
+    .code-window.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(16px);
+    }
+
+    .code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: rgba(255, 255, 255, 0.03);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 12px;
+      color: rgba(220, 205, 212, 0.65);
+    }
+
+    .dots {
+      display: flex;
+      gap: 6px;
+      width: 44px;
+    }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .dot.r { background: #ff5f56; }
+    .dot.y { background: #ffbd2e; }
+    .dot.g { background: #27c93f; }
+
+    .close-btn {
+      width: 44px;
+      text-align: right;
+      background: none;
+      border: none;
+      color: rgba(220, 205, 212, 0.55);
+      font-size: 16px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .code-body {
+      height: 158px;
+      overflow: hidden;
+      padding: 8px 0;
+      font-size: 11px;
+      line-height: 18px;
+    }
+
+    .code-line {
+      display: flex;
+      padding: 0 12px;
+      white-space: pre;
+      transition: background 0.15s ease;
+    }
+
+    .code-line.active {
+      background: rgba(255, 92, 138, 0.14);
+    }
+
+    .ln {
+      width: 24px;
+      flex-shrink: 0;
+      color: rgba(255, 255, 255, 0.25);
+      text-align: right;
+      margin-right: 10px;
+    }
+
+    .kw { color: #ff79c6; }
+    .fn { color: #8be9fd; }
+    .num { color: #bd93f9; }
+    .str { color: #f1fa8c; }
+    .op { color: #ff9eb5; }
+    .tx { color: #d8ccd2; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="title"></div>
+
+  <div class="code-window" id="codeWin">
+    <div class="code-header">
+      <div class="dots">
+        <span class="dot r"></span>
+        <span class="dot y"></span>
+        <span class="dot g"></span>
+      </div>
+      <span>bloom.py — main()</span>
+      <button class="close-btn" id="closeCode" aria-label="Закрыть">×</button>
+    </div>
+    <div class="code-body" id="codeBody"></div>
+  </div>
+
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      try {
+        tg.setHeaderColor('#0d0307');
+        tg.setBackgroundColor('#070104');
+      } catch (_) {}
+    }
+
+    function decodeStartParam(param) {
+      if (!param) return null;
+      try {
+        let b64 = param.replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        const bin = atob(b64);
+        const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+        return new TextDecoder().decode(bytes);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    const params = new URLSearchParams(location.search);
+    const urlText = params.get('text');
+    const rawStartParam = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param)
+      || params.get('tgWebAppStartParam');
+    const tgParam = decodeStartParam(rawStartParam);
+    const TITLE_TEXT = (tgParam || urlText || 'для тебя:').slice(0, 40);
+    const WORD = 'длятебя*♡';
+
+    const CODE_LINES = [
+      ['kw', 'import ', 'tx', 'math'],
+      ['tx', ''],
+      ['tx', 'LAYERS = [(', 'num', '4', 'tx', ',', 'num', '0.34', 'tx', '), (', 'num', '5', 'tx', ',', 'num', '0.52', 'tx', '), (', 'num', '6', 'tx', ',', 'num', '0.72', 'tx', '), ...]'],
+      ['tx', 'WORD = ', 'str', `"${TITLE_TEXT}"`],
+      ['tx', ''],
+      ['kw', 'def ', 'fn', 'petal', 'tx', '(layer, i, u, v, bloom):'],
+      ['tx', '    k, length = LAYERS[layer]'],
+      ['tx', '    phi = ', 'num', '2', 'tx', ' * math.pi * i / k + layer * ', 'num', '0.68'],
+      ['tx', '    tilt = mix(', 'num', '0.08', 'tx', ', ', 'num', '0.36', 'tx', ' + layer * ', 'num', '0.21', 'tx', ', ease(bloom))'],
+      ['tx', '    cap = math.sqrt(max(', 'num', '0', 'tx', ', ', 'num', '1', 'tx', ' - top(u) ** ', 'num', '2.6', 'tx', '))'],
+      ['tx', '    width = length * u ** ', 'num', '0.42', 'tx', ' * cap'],
+      ['kw', '    return ', 'tx', 'rotate(phi, along(u * length, tilt), v * width)'],
+      ['tx', ''],
+      ['kw', 'def ', 'fn', 'shade', 'tx', '(u, v, light=(', 'num', '-0.35', 'tx', ', ', 'num', '-0.45', 'tx', ', ', 'num', '0.78', 'tx', ')):'],
+      ['tx', '    ao = ', 'num', '0.06', 'tx', ' + ', 'num', '0.94', 'tx', ' * (u ** ', 'num', '2.0', 'tx', ')'],
+      ['tx', '    rim = max(', 'num', '0', 'tx', ', (u - ', 'num', '0.78', 'tx', ') / ', 'num', '0.22', 'tx', ') ** ', 'num', '1.45'],
+      ['kw', '    return ', 'tx', 'clamp(ao * (', 'num', '0.10', 'tx', ' + ', 'num', '0.52', 'tx', ' * diffuse) + rim)'],
+      ['tx', ''],
+      ['kw', 'def ', 'fn', 'render', 'tx', '(screen, t):'],
+      ['tx', '    bloom = ease((t - ', 'num', '0.5', 'tx', ') / ', 'num', '4.2', 'tx', ')'],
+      ['tx', '    zbuf = [[math.inf] * screen.cols ', 'kw', 'for ', 'tx', '_ ', 'kw', 'in ', 'tx', 'range(rows)]'],
+      ['kw', '    for ', 'tx', 'layer, (k, _) ', 'kw', 'in ', 'tx', 'enumerate(LAYERS):'],
+      ['kw', '        for ', 'tx', 'i ', 'kw', 'in ', 'tx', 'range(k):'],
+      ['kw', '            for ', 'tx', 'u, v ', 'kw', 'in ', 'tx', 'grid(', 'num', '22', 'tx', ', ', 'num', '18', 'tx', '):'],
+      ['tx', '                p = petal(layer, i, u, v, bloom)'],
+      ['tx', '                x, y, depth = project(p, yaw=t * ', 'num', '0.45', 'tx', ')'],
+      ['kw', '                if ', 'tx', 'depth < zbuf[y][x]:'],
+      ['tx', '                    zbuf[y][x] = depth'],
+      ['tx', '                    ch = WORD[(x + y * ', 'num', '3', 'tx', ') % len(WORD)]'],
+      ['tx', '                    screen.put(x, y, ch, pink(shade(u, v)))'],
+      ['tx', '    screen.glow(radius=', 'num', '5', 'tx', ', strength=', 'num', '0.55', 'tx', ')'],
+      ['tx', ''],
+      ['kw', 'def ', 'fn', 'dissolve', 'tx', '(screen, t):'],
+      ['kw', '    for ', 'tx', 'p ', 'kw', 'in ', 'tx', 'screen.particles():'],
+      ['tx', '        p.vx += ', 'num', '58', 'tx', ' * dt'],
+      ['tx', '        p.x += p.vx * dt'],
+      ['tx', '        p.y += math.sin(t * ', 'num', '3', 'tx', ' + p.phase) * ', 'num', '22', 'tx', ' * dt'],
+      ['tx', '        p.fade(', 'num', '1.7', 'tx', ')'],
+      ['tx', ''],
+      ['kw', 'def ', 'fn', 'main', 'tx', '():'],
+      ['tx', '    screen = Screen(title=', 'str', `"${TITLE_TEXT}"`, 'tx', ')'],
+      ['kw', '    while ', 'tx', 'screen.open:'],
+      ['tx', '        t = screen.time % ', 'num', '15'],
+      ['tx', '        render(screen, t) ', 'kw', 'if ', 'tx', 't < ', 'num', '10.6', 'kw', ' else ', 'tx', 'dissolve(screen, t)'],
+      ['tx', '        screen.flip(fps=', 'num', '60', 'tx', ')'],
+      ['tx', ''],
+      ['kw', 'if ', 'tx', '__name__ == ', 'str', '"__main__"', 'tx', ':'],
+      ['tx', '    main()']
+    ];
+
+    const codeBody = document.getElementById('codeBody');
+    const lineEls = CODE_LINES.map((tokens, idx) => {
+      const row = document.createElement('div');
+      row.className = 'code-line';
+      const num = document.createElement('span');
+      num.className = 'ln';
+      num.textContent = String(idx + 1);
+      row.appendChild(num);
+      const code = document.createElement('span');
+      for (let j = 0; j < tokens.length; j += 2) {
+        const sp = document.createElement('span');
+        sp.className = tokens[j];
+        sp.textContent = tokens[j + 1];
+        code.appendChild(sp);
+      }
+      row.appendChild(code);
+      codeBody.appendChild(row);
+      return row;
+    });
+
+    document.getElementById('closeCode').addEventListener('click', () => {
+      document.getElementById('codeWin').classList.add('hidden');
+    });
+
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+    const offscreen = document.createElement('canvas');
+    const offCtx = offscreen.getContext('2d');
+    const glowCanvas = document.createElement('canvas');
+    const glowCtx = glowCanvas.getContext('2d');
+
+    let W = 0, H = 0, DPR = 1;
+    let COLS = 60, ROWS = 60, CELL = 6;
+    let roseOriginX = 0, roseOriginY = 0;
+
+    function resize() {
+      DPR = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.floor(W * DPR);
+      canvas.height = Math.floor(H * DPR);
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+      const roseSize = Math.min(W * 0.88, H * 0.56);
+      CELL = Math.max(5.5, Math.min(7.5, roseSize / 58));
+      COLS = Math.ceil(roseSize / CELL) + 6;
+      ROWS = COLS;
+      roseOriginX = (W - COLS * CELL) * 0.5;
+      roseOriginY = H * 0.42 - (ROWS * CELL) * 0.5;
+
+      offscreen.width = Math.ceil(COLS * CELL);
+      offscreen.height = Math.ceil(ROWS * CELL);
+      glowCanvas.width = Math.max(32, Math.floor(offscreen.width / 4));
+      glowCanvas.height = Math.max(32, Math.floor(offscreen.height / 4));
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const bokeh = Array.from({ length: 18 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      r: 3 + Math.random() * 10,
+      vx: (Math.random() - 0.5) * 0.012,
+      vy: -0.005 - Math.random() * 0.012,
+      a: 0.06 + Math.random() * 0.14
+    }));
+
+    const LAYERS = [
+      { k: 4, len: 0.34, z0:  0.28, r0: 0.04, minT: 0.08, maxT: 0.36, flare: 0.05, wm: 0.78 },
+      { k: 5, len: 0.52, z0:  0.19, r0: 0.10, minT: 0.14, maxT: 0.58, flare: 0.09, wm: 0.72 },
+      { k: 6, len: 0.72, z0:  0.09, r0: 0.17, minT: 0.20, maxT: 0.80, flare: 0.14, wm: 0.66 },
+      { k: 7, len: 0.92, z0: -0.02, r0: 0.25, minT: 0.26, maxT: 1.02, flare: 0.18, wm: 0.60 },
+      { k: 8, len: 1.10, z0: -0.14, r0: 0.33, minT: 0.32, maxT: 1.20, flare: 0.22, wm: 0.56 }
+    ];
+
+    const U_STEPS = 22, V_STEPS = 18;
+    let zbuf = new Float32Array(COLS * ROWS);
+    let colBuf = new Array(COLS * ROWS);
+    let chBuf = new Array(COLS * ROWS);
+
+    const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+    const easeOutCubic = x => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+
+    function pinkColor(s) {
+      s = clamp(s, 0, 1);
+      let r, g, b;
+      if (s < 0.30) {
+        const k = s / 0.30;
+        r = 24 + k * 84;
+        g = 3 + k * 6;
+        b = 12 + k * 22;
+      } else if (s < 0.74) {
+        const k = (s - 0.30) / 0.44;
+        r = 108 + k * 134;
+        g = 9 + k * 66;
+        b = 34 + k * 86;
+      } else {
+        const k = (s - 0.74) / 0.26;
+        r = 242 + k * 13;
+        g = 75 + k * 160;
+        b = 120 + k * 120;
+      }
+      return `rgb(${r | 0},${g | 0},${b | 0})`;
+    }
+
+    function renderRose(t) {
+      const size = COLS * ROWS;
+      if (zbuf.length !== size) {
+        zbuf = new Float32Array(size);
+        colBuf = new Array(size);
+        chBuf = new Array(size);
+      }
+      zbuf.fill(1e9);
+      colBuf.fill(null);
+
+      const bloom = easeOutCubic((t - 0.5) / 4.2);
+      const fadeIn = easeOutCubic(t / 1.1);
+      const yaw = t * 0.45;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const pitch = 0.28;
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+      const scale = COLS * 0.295 * (0.45 + 0.55 * fadeIn);
+      const halfC = COLS * 0.5, halfR = ROWS * 0.5;
+
+      for (let li = 0; li < LAYERS.length; li++) {
+        const L = LAYERS[li];
+        const lb = clamp(bloom * 1.18 - (4 - li) * 0.05, 0, 1);
+        const tilt = L.minT + (L.maxT - L.minT) * lb;
+        const st = Math.sin(tilt), ct = Math.cos(tilt);
+        const curLen = L.len * (0.46 + 0.54 * lb);
+        const curFlare = L.flare * lb;
+
+        for (let i = 0; i < L.k; i++) {
+          const phi = (2 * Math.PI * i) / L.k + li * 0.68;
+          const cphi = Math.cos(phi), sphi = Math.sin(phi);
+
+          for (let iu = 0; iu <= U_STEPS; iu++) {
+            const u = iu / U_STEPS;
+            const tTop = u > 0.45 ? (u - 0.45) / 0.55 : 0;
+            const cap = Math.sqrt(Math.max(0, 1 - Math.pow(tTop, 2.6)));
+            const w = curLen * L.wm * Math.pow(u, 0.42) * cap * (0.55 + 0.45 * lb);
+            const ao = 0.06 + 0.94 * (u * u);
+            const topRim = u > 0.78 ? Math.pow((u - 0.78) / 0.22, 1.45) * 0.64 : 0;
+            const flareU = curFlare * u * u;
+            const zBoost = 0.14 * Math.pow(u, 1.3);
+
+            for (let iv = 0; iv <= V_STEPS; iv++) {
+              const v = (iv / V_STEPS) * 2 - 1;
+              const vv = v * v;
+              const dist = u * curLen * (1 - 0.05 * vv);
+              const cup = w * 0.34 * (1 - vv);
+              const rad = L.r0 + dist * st + flareU - cup * 0.28;
+              const tan = v * w;
+              const zz = L.z0 + dist * ct + zBoost * (1 - 0.22 * vv);
+
+              const wx = rad * cphi - tan * sphi;
+              const wy = rad * sphi + tan * cphi;
+              const rx = wx * cosY - wy * sinY;
+              const ry = wx * sinY + wy * cosY;
+              const cy = ry * cosP - zz * sinP;
+              const cz = ry * sinP + zz * cosP;
+
+              const persp = 4.2 / (4.2 - cz);
+              const gx = Math.round(halfC + rx * persp * scale);
+              const gy = Math.round(halfR + cy * persp * scale);
+              if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+
+              const depth = -cz;
+              const idx = gy * COLS + gx;
+              if (depth < zbuf[idx]) {
+                zbuf[idx] = depth;
+                const dirLight = Math.max(0, (-rx * 0.35 - cy * 0.45) * 0.40 + 0.58);
+                const av = Math.abs(v);
+                const sideRim = av > 0.78 ? Math.pow((av - 0.78) / 0.22, 1.5) * 0.22 * u : 0;
+                const sh = clamp(ao * (0.10 + 0.52 * dirLight) + topRim + sideRim, 0, 1) * fadeIn;
+                colBuf[idx] = pinkColor(sh);
+                chBuf[idx] = WORD[(gx + gy * 3) % WORD.length];
+              }
+            }
+          }
+        }
+      }
+
+      for (let s = 0; s < 36; s++) {
+        const ang = s * 2.39996;
+        const rr = Math.sqrt(s / 36) * 0.09 * (0.35 + 0.65 * bloom);
+        const wx = Math.cos(ang) * rr;
+        const wy = Math.sin(ang) * rr;
+        const wz = 0.42 + (1 - rr / 0.1) * 0.04;
+        const rx = wx * cosY - wy * sinY;
+        const ry = wx * sinY + wy * cosY;
+        const cy = ry * cosP - wz * sinP;
+        const cz = ry * sinP + wz * cosP;
+        const persp = 4.2 / (4.2 - cz);
+        const gx = Math.round(halfC + rx * persp * scale);
+        const gy = Math.round(halfR + cy * persp * scale);
+        if (gx >= 0 && gx < COLS && gy >= 0 && gy < ROWS) {
+          const idx = gy * COLS + gx;
+          if (-cz < zbuf[idx]) {
+            zbuf[idx] = -cz;
+            colBuf[idx] = s % 2 ? '#ffd66b' : '#ffa244';
+            chBuf[idx] = s % 3 ? '·' : '*';
+          }
+        }
+      }
+
+      offCtx.clearRect(0, 0, offscreen.width, offscreen.height);
+      offCtx.font = `600 ${Math.round(CELL * 1.15)}px ui-monospace, Menlo, Consolas, monospace`;
+      offCtx.textAlign = 'center';
+      offCtx.textBaseline = 'middle';
+
+      for (let gy = 0; gy < ROWS; gy++) {
+        const py = (gy + 0.5) * CELL;
+        for (let gx = 0; gx < COLS; gx++) {
+          const idx = gy * COLS + gx;
+          const col = colBuf[idx];
+          if (!col) continue;
+          offCtx.fillStyle = col;
+          offCtx.fillText(chBuf[idx], (gx + 0.5) * CELL, py);
+        }
+      }
+
+      glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
+      glowCtx.drawImage(offscreen, 0, 0, glowCanvas.width, glowCanvas.height);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.55;
+      ctx.drawImage(glowCanvas, roseOriginX, roseOriginY, offscreen.width, offscreen.height);
+      ctx.restore();
+
+      ctx.drawImage(offscreen, roseOriginX, roseOriginY);
+    }
+
+    let particles = [];
+    let dissolved = false;
+
+    function spawnParticles() {
+      particles = [];
+      for (let gy = 0; gy < ROWS; gy++) {
+        for (let gx = 0; gx < COLS; gx++) {
+          const idx = gy * COLS + gx;
+          const col = colBuf[idx];
+          if (!col) continue;
+          particles.push({
+            x: roseOriginX + (gx + 0.5) * CELL,
+            y: roseOriginY + (gy + 0.5) * CELL,
+            vx: (Math.random() - 0.15) * 28,
+            vy: (Math.random() - 0.5) * 18,
+            phase: Math.random() * Math.PI * 2,
+            alpha: 0.75 + Math.random() * 0.25,
+            fade: 0.28 + Math.random() * 0.34,
+            ch: chBuf[idx],
+            col
+          });
+        }
+      }
+    }
+
+    function updateAndDrawParticles(t, dt) {
+      ctx.font = `600 ${Math.round(CELL * 1.15)}px ui-monospace, Menlo, Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        if (p.alpha <= 0.01) continue;
+        p.vx += 58 * dt;
+        p.x += p.vx * dt;
+        p.y += (p.vy + Math.sin(t * 3 + p.phase) * 22) * dt;
+        p.alpha -= p.fade * dt;
+        if (p.alpha <= 0) continue;
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.col;
+        ctx.fillText(p.ch, p.x, p.y);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    let lastActiveLine = -1;
+    function syncCodeWindow(t) {
+      let lineIdx;
+      if (t < 0.7) lineIdx = 42;
+      else if (t < 3.2) lineIdx = 5 + Math.floor(((t - 0.7) / 2.5) * 7);
+      else if (t < 5.0) lineIdx = 13 + Math.floor(((t - 3.2) / 1.8) * 4);
+      else if (t < 10.6) lineIdx = 18 + Math.floor(((t - 5.0) / 5.6) * 13);
+      else if (t < 13.8) lineIdx = 32 + Math.floor(((t - 10.6) / 3.2) * 6);
+      else lineIdx = 40 + Math.floor(((t - 13.8) / 1.2) * 5);
+
+      lineIdx = clamp(lineIdx, 0, lineEls.length - 1);
+      if (lineIdx !== lastActiveLine) {
+        if (lastActiveLine >= 0) lineEls[lastActiveLine].classList.remove('active');
+        lineEls[lineIdx].classList.add('active');
+        lastActiveLine = lineIdx;
+      }
+
+      const targetScroll = Math.max(0, lineIdx * 18 - 64);
+      codeBody.scrollTop += (targetScroll - codeBody.scrollTop) * 0.12;
+    }
+
+    const titleEl = document.getElementById('title');
+    function syncTitle(t) {
+      if (t < 0.25 || t > 14.4) {
+        titleEl.textContent = '';
+        return;
+      }
+      const chars = Math.min(TITLE_TEXT.length, Math.floor((t - 0.25) / 0.11) + 1);
+      titleEl.textContent = TITLE_TEXT.slice(0, chars);
+    }
+
+    let startTime = performance.now();
+    let prevTime = startTime;
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - prevTime) / 1000);
+      prevTime = now;
+      const t = ((now - startTime) / 1000) % 15;
+
+      ctx.clearRect(0, 0, W, H);
+
+      for (const b of bokeh) {
+        b.x = (b.x + b.vx * dt + 1) % 1;
+        b.y = (b.y + b.vy * dt + 1) % 1;
+        const grad = ctx.createRadialGradient(b.x * W, b.y * H, 0, b.x * W, b.y * H, b.r * 2);
+        grad.addColorStop(0, `rgba(255, 110, 150, ${b.a})`);
+        grad.addColorStop(1, 'rgba(255, 110, 150, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(b.x * W, b.y * H, b.r * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (t < 10.6) {
+        dissolved = false;
+        renderRose(t);
+      } else {
+        if (!dissolved) {
+          spawnParticles();
+          dissolved = true;
+        }
+        updateAndDrawParticles(t, dt);
+      }
+
+      syncTitle(t);
+      syncCodeWindow(t);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
